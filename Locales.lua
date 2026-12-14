@@ -24,4 +24,8 @@ if GetLocale() == "ruRU" then
     L["To the end of the chain (quests: %d):"] = "До конца цепочки (заданий: %d):"
     L["Whole chain:"] = "Вся цепочка:"
     L["~ means XP estimated from QuestieDB."] = "~ — опыт оценён по QuestieDB."
+    L["Chain"] = "Цепочка"
+    L["Loading..."] = "Загрузка..."
+    L["Questimate diagnostics"] = "Questimate: диагностика"
+    L["Ctrl+A, Ctrl+C to copy. Esc to close."] = "Ctrl+A, Ctrl+C — скопировать. Esc — закрыть."
 end
