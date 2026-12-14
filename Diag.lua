@@ -34,6 +34,24 @@ local function itemsText(items)
     return table.concat(parts, "; ")
 end
 
+-- What the client itself answers about a quest's reward items, before Rewards reads it.
+local function rawRewards(questId)
+    local parts = { ("cached %s"):format(tostring(HaveQuestData and HaveQuestData(questId))) }
+    for _, kind in ipairs({
+        { "rewards", GetNumQuestLogRewards, GetQuestLogRewardInfo },
+        { "choices", GetNumQuestLogChoices, GetQuestLogChoiceInfo },
+    }) do
+        local count = kind[2](questId) or 0
+        local entries = {}
+        for i = 1, count do
+            local name, _, amount, _, _, itemId = kind[3](i, questId)
+            entries[i] = ("%s:%s x%s"):format(tostring(itemId), tostring(name), tostring(amount))
+        end
+        parts[#parts + 1] = ("%s %d [%s]"):format(kind[1], count, table.concat(entries, "; "))
+    end
+    return table.concat(parts, ", ")
+end
+
 function ns.Diag()
     local lines = {}
     local function add(text) lines[#lines + 1] = text end
@@ -61,6 +79,7 @@ function ns.Diag()
     end
     add(("strata: WorldMapFrame %s, DetailsFrame %s, panel %s"):format(
         layer(WorldMapFrame), layer(details), layer(Panel.GetFrame())))
+    add("chain button: " .. tostring(Panel.toggleLayout))
     if details then
         add("DetailsFrame: " .. childFrames(details))
         if details.BackFrame then
@@ -84,6 +103,7 @@ function ns.Diag()
                 add(("%d %s%s: xp %s%s, money %d, rep %d, items [%s], choices [%s]"):format(
                     step.id, step.status, failed[step.id] and " REFUSED" or "", tostring(r.xp),
                     r.xpEstimated and "~" or "", r.money, #r.rep, itemsText(r.items), itemsText(r.choices)))
+                add("    raw: " .. rawRewards(step.id))
             end
         end
         ns.ShowText(L["Questimate diagnostics"], table.concat(lines, "\n"))

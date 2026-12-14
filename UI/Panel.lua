@@ -12,10 +12,16 @@ local WIDTH = 310
 local PADDING = 10
 local SCROLLBAR = 26
 local CONTENT_WIDTH = WIDTH - 2 * PADDING - SCROLLBAR
-local TEXT_X = 18
-local ICON = 22
-local STEP_GAP = 10
+local TEXT_X = 18 -- rows of a step start here, right of its status icon
+local INDENT = 12 -- nested rows: factions, items
+local ITEM_ICON = 16
+local STEP_GAP = 8
+local SECTION_GAP = 12
+local BUTTON_WIDTH = 96
+-- With more factions than this, only the first is listed, then "and N more", the rest on hover.
+local MAX_REP_LISTED = 2
 local QUESTION_MARK_ICON = 134400
+local GREY, LABEL = "|cff808080", "|cffb0b0b0"
 
 local STATUS_ICON = {
     done = "Interface\\RaidFrame\\ReadyCheck-Ready",
@@ -36,8 +42,7 @@ local BACKDROP = {
 -- so the panel goes one strata above the map to stay on top of them.
 local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG" }
 
-local frame, scroll, content, title, subtitle, separator, toggleButton
-local footers = {} -- footers[1] sits at the bottom, footers[2] above it
+local frame, scroll, content, title, subtitle, toggleButton
 local renderedQuestId, pendingQuestId, shownQuestId
 local requestToken = 0
 
@@ -105,37 +110,63 @@ local function newStatusIcon()
     return icon
 end
 
-local function newItemButton()
-    local button = CreateFrame("Button", nil, content)
-    button:SetSize(ICON, ICON)
-    button.icon = button:CreateTexture(nil, "ARTWORK")
-    button.icon:SetAllPoints()
-    button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
-    button.count:SetPoint("BOTTOMRIGHT", 2, -1)
-    button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    button:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+local function newLine()
+    local line = content:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 1, 1, 0.12)
+    line:SetHeight(1)
+    return line
+end
+
+-- An item reward on its own row: icon, then name and count. Hover for the item's tooltip,
+-- Shift-click to link it in chat.
+local function newItemRow()
+    local row = CreateFrame("Button", nil, content)
+    row:SetHeight(ITEM_ICON)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(ITEM_ICON, ITEM_ICON)
+    row.icon:SetPoint("LEFT")
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+    row.text:SetPoint("RIGHT")
+    row.text:SetJustifyH("LEFT")
+    row.text:SetWordWrap(false)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetScript("OnEnter", function(self)
         if self.itemId then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetItemByID(self.itemId)
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row:SetScript("OnClick", function(self)
+        if self.link then
+            HandleModifiedItemClick(self.link)
+        end
+    end)
+    return row
+end
+
+-- An invisible area over some rows that shows a tooltip with more lines.
+local function newHover()
+    local hover = CreateFrame("Frame", nil, content)
+    hover:EnableMouse(true)
+    hover:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(self.heading)
+        for _, line in ipairs(self.lines) do
+            GameTooltip:AddLine(line)
         end
         GameTooltip:Show()
     end)
-    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    button:SetScript("OnClick", function(self)
-        if self.link then
-            HandleModifiedItemClick(self.link) -- Shift-click links it in chat
-        end
-    end)
-    return button
+    hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return hover
 end
 
 -- Layout: each function places its regions at (x, y) inside `content`, y growing downwards,
 -- and returns the y below what it placed.
 
 local function placeText(text, font, x, y)
-    if not text or text == "" then
-        return y
-    end
     local region = acquire("text", newText)
     region:SetFontObject(font)
     region:SetWidth(CONTENT_WIDTH - x)
@@ -144,34 +175,112 @@ local function placeText(text, font, x, y)
     return y + region:GetStringHeight() + 3
 end
 
-local function placeItems(items, label, x, y)
-    if #items == 0 then
-        return y
+---"Label: value" on one row.
+local function placeRow(label, value, x, y)
+    return placeText(LABEL .. label .. "|r " .. value, GameFontHighlightSmall, x, y)
+end
+
+local function placeLine(y)
+    local line = acquire("line", newLine)
+    line:SetPoint("TOPLEFT", 0, -y)
+    line:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -y)
+    return y + 1
+end
+
+local function placeHover(heading, lines, x, top, bottom)
+    local hover = acquire("hover", newHover)
+    hover:SetPoint("TOPLEFT", x, -top)
+    hover:SetSize(CONTENT_WIDTH - x, bottom - top)
+    hover.heading, hover.lines = heading, lines
+end
+
+---"Reputation:" and the factions under it; past MAX_REP_LISTED, the first and a count, with
+---every faction in a tooltip.
+local function placeRep(rep, x, y)
+    if #rep == 0 then
+        return placeRow(L["Reputation:"], GREY .. L["none"] .. "|r", x, y)
     end
-    local left = x
-    if label then
-        local region = acquire("text", newText)
-        region:SetFontObject(GameFontDisableSmall)
-        region:SetWidth(0)
-        region:SetPoint("TOPLEFT", x, -(y + 6))
-        region:SetText(label)
-        left = x + region:GetStringWidth() + 4
+    local top = y
+    y = placeRow(L["Reputation:"], "", x, y)
+    local listed = #rep <= MAX_REP_LISTED and #rep or 1
+    for i = 1, listed do
+        y = placeText(Format.Rep(rep[i]), GameFontHighlightSmall, x + INDENT, y)
     end
-    local cursor = left
-    for _, item in ipairs(items) do
-        if cursor + ICON > CONTENT_WIDTH then
-            cursor = left
-            y = y + ICON + 3
+    if listed < #rep then
+        y = placeText(GREY .. L["and %d more factions (hover)"]:format(#rep - listed) .. "|r",
+            GameFontHighlightSmall, x + INDENT, y)
+        local lines = {}
+        for i, faction in ipairs(rep) do
+            lines[i] = Format.Rep(faction)
         end
-        local button = acquire("item", newItemButton)
-        button:SetPoint("TOPLEFT", cursor, -y)
-        button.itemId = item.itemId
-        button.link = item.itemId and select(2, Rewards.GetItemInfo(item.itemId))
-        button.icon:SetTexture(item.texture or QUESTION_MARK_ICON)
-        button.count:SetText(item.count > 1 and item.count or "")
-        cursor = cursor + ICON + 3
+        placeHover(L["Reputation:"], lines, x, top, y)
     end
-    return y + ICON + 4
+    return y
+end
+
+local function itemText(item)
+    if item.name then
+        return item.count > 1 and ("%s x%d"):format(item.name, item.count) or item.name
+    end
+    return GREY .. (item.itemId and ("#" .. item.itemId) or L["item not loaded"]) .. "|r"
+end
+
+---"Label:" and one row per item under it.
+local function placeItems(items, label, x, y)
+    y = placeRow(label, "", x, y)
+    for _, item in ipairs(items) do
+        local row = acquire("item", newItemRow)
+        row:SetPoint("TOPLEFT", x + INDENT, -y)
+        row:SetWidth(CONTENT_WIDTH - x - INDENT)
+        row.itemId = item.itemId
+        row.link = item.itemId and select(2, Rewards.GetItemInfo(item.itemId))
+        row.icon:SetTexture(item.texture or QUESTION_MARK_ICON)
+        row.text:SetText(itemText(item))
+        local color = item.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[item.quality]
+        if color and item.name then
+            row.text:SetTextColor(color.r, color.g, color.b)
+        else
+            row.text:SetTextColor(1, 1, 1)
+        end
+        y = y + ITEM_ICON + 2
+    end
+    return y + 1
+end
+
+---One quest's rewards, a row each: XP, reputation, gold, items, vendor value.
+local function placeQuestRewards(r, x, y)
+    y = placeRow(L["XP:"], Format.Xp(r), x, y)
+    y = placeRep(r.rep, x, y)
+    y = placeRow(L["Gold:"], Format.Gold(r.money), x, y)
+    if #r.items == 0 and #r.choices == 0 then
+        y = placeRow(L["Items:"], GREY .. L["none"] .. "|r", x, y)
+    end
+    if #r.items > 0 then
+        y = placeItems(r.items, L["Items:"], x, y)
+    end
+    if #r.choices > 0 then
+        y = placeItems(r.choices, L["Choose one:"], x, y)
+    end
+    if r.vendorValue > 0 then
+        y = placeRow(L["Vendor value:"], Format.Money(r.vendorValue), x, y)
+    end
+    return y
+end
+
+---A Rewards.Sum total, a row each, under its heading.
+local function placeTotal(heading, total, y)
+    y = placeText(heading, GameFontNormal, 0, y)
+    y = placeRow(L["XP:"], Format.Xp(total), TEXT_X, y)
+    y = placeRep(total.rep, TEXT_X, y)
+    y = placeRow(L["Gold:"], Format.Gold(total.money), TEXT_X, y)
+    y = placeRow(L["Items:"], total.items > 0 and tostring(total.items) or (GREY .. L["none"] .. "|r"), TEXT_X, y)
+    if total.choices > 0 then
+        y = placeRow(L["Choice rewards:"], tostring(total.choices), TEXT_X, y)
+    end
+    if total.vendorValue > 0 then
+        y = placeRow(L["Vendor value:"], Format.Money(total.vendorValue), TEXT_X, y)
+    end
+    return y + SECTION_GAP
 end
 
 local function placeStep(step, r, refused, isCurrent, y)
@@ -185,44 +294,20 @@ local function placeStep(step, r, refused, isCurrent, y)
     elseif step.status == "done" then
         font = GameFontDisable
     end
-    local heading = Format.QuestTitle(step.id)
+    local heading = Format.QuestTitle(step.id) .. Format.QuestId(step.id)
     if refused then
         heading = heading .. " |cffff6060(" .. L["not in game?"] .. ")|r"
     end
 
     y = placeText(heading, font, TEXT_X, y)
-    y = placeText(Format.Rewards(r), GameFontHighlightSmall, TEXT_X, y)
-    y = placeItems(r.items, nil, TEXT_X, y)
-    y = placeItems(r.choices, L["Choose one:"], TEXT_X, y)
+    y = placeQuestRewards(r, TEXT_X, y)
     if step.alsoRequired then
         y = placeText(L["Also requires:"] .. " " .. Format.QuestList(step.alsoRequired), GameFontDisableSmall, TEXT_X, y)
     end
     if step.unlocks then
         y = placeText(L["Also unlocks:"] .. " " .. Format.QuestList(step.unlocks), GameFontDisableSmall, TEXT_X, y)
     end
-    return y + STEP_GAP
-end
-
----Shows the totals blocks under the steps, the last block at the bottom. Each block gets its own
----font string: in one string, the coin icons of the second block did not show in game.
-local function setFooter(blocks)
-    blocks = blocks or {}
-    local top
-    for i, region in ipairs(footers) do
-        local block = blocks[#blocks + 1 - i]
-        region:SetText(block and ("|cffffd100%s|r\n%s"):format(block.label, block.text) or "")
-        region:SetShown(block ~= nil)
-        top = block and region or top
-    end
-    separator:ClearAllPoints()
-    if top then
-        separator:SetPoint("BOTTOMLEFT", top, "TOPLEFT", 0, 6)
-        separator:SetPoint("BOTTOMRIGHT", top, "TOPRIGHT", 0, 6)
-    else
-        separator:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PADDING, PADDING)
-        separator:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PADDING, PADDING)
-    end
-    separator:SetShown(top ~= nil)
+    return y
 end
 
 local function raiseAboveMap()
@@ -237,31 +322,37 @@ local function raiseAboveMap()
     end
 end
 
+---Totals first, the decision is made on them; then every step of the chain.
 local function render(questId, chain, rewards, failed)
     releaseAll()
     renderedQuestId, pendingQuestId = questId, nil
     if not chain then
         subtitle:SetText(L["Quest %d is not in QuestieDB."]:format(questId))
-        setFooter(nil)
         content:SetHeight(1)
         return
     end
 
     local steps = chain.steps
+    local y = 0
     if #steps == 1 then
         subtitle:SetText(L["Single quest, no chain."])
     else
         subtitle:SetText(L["Step %d of %d in the chain."]:format(chain.current, #steps))
+        for _, block in ipairs(Format.ChainTotals(chain, rewards)) do
+            y = placeTotal(block.label, block.total, y)
+        end
+        y = placeText(L["Quests in the chain:"], GameFontNormal, 0, y)
+        y = y + 4
     end
 
-    local y = 0
     for i, step in ipairs(steps) do
+        if i > 1 then
+            y = placeLine(y + STEP_GAP / 2) + STEP_GAP / 2
+        end
         y = placeStep(step, rewards[i], failed[step.id], i == chain.current, y)
     end
     content:SetHeight(math.max(1, y))
     scroll:SetVerticalScroll(0)
-
-    setFooter(#steps > 1 and Format.ChainTotals(chain, rewards) or nil)
 end
 
 local function create(details)
@@ -295,37 +386,62 @@ local function create(details)
     subtitle:SetPoint("RIGHT", -PADDING, 0)
     subtitle:SetJustifyH("LEFT")
 
-    for i = 1, 2 do
-        local region = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        if i == 1 then
-            region:SetPoint("BOTTOMLEFT", PADDING, PADDING)
-            region:SetPoint("BOTTOMRIGHT", -PADDING, PADDING)
-        else
-            region:SetPoint("BOTTOMLEFT", footers[1], "TOPLEFT", 0, 8)
-            region:SetPoint("BOTTOMRIGHT", footers[1], "TOPRIGHT", 0, 8)
-        end
-        region:SetJustifyH("LEFT")
-        region:SetJustifyV("BOTTOM")
-        footers[i] = region
-    end
-
-    separator = frame:CreateTexture(nil, "ARTWORK")
-    separator:SetColorTexture(1, 1, 1, 0.15)
-    separator:SetHeight(1)
-    setFooter(nil)
-
     scroll = ns.CreateScrollFrame(frame)
     scroll:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -10)
-    scroll:SetPoint("BOTTOMRIGHT", separator, "TOPRIGHT", -SCROLLBAR, 6)
+    scroll:SetPoint("BOTTOMRIGHT", -(PADDING + SCROLLBAR), PADDING)
 
     content = CreateFrame("Frame", nil, scroll)
     content:SetSize(CONTENT_WIDTH, 1)
     scroll:SetScrollChild(content)
 end
 
+-- The "Chain" button goes midway between the buttons on its left and right in the details
+-- frame's top bar. They are found by position, since their names differ between clients and
+-- addons add their own; the layout is only known a frame after the details are shown.
+local function layoutToggleButton()
+    local details = detailsFrame()
+    local bar = details and details.BackFrame
+    if not toggleButton or not bar then return end
+    local barLeft, barBottom, barWidth, barHeight = bar:GetRect()
+    if not barLeft then return end
+    local barRight, barTop = barLeft + barWidth, barBottom + barHeight
+    local middle = barLeft + barWidth / 2
+    local leftEdge, rightEdge = barLeft, barRight
+    local found = {}
+    for _, parent in ipairs({ bar, details }) do
+        for _, child in ipairs({ parent:GetChildren() }) do
+            if child ~= toggleButton and child:IsShown() and child:IsObjectType("Button") then
+                local left, bottom, width, height = child:GetRect()
+                local centerY = bottom and bottom + height / 2
+                if centerY and centerY >= barBottom and centerY <= barTop then
+                    if left + width / 2 < middle then
+                        leftEdge = math.max(leftEdge, left + width)
+                    else
+                        rightEdge = math.min(rightEdge, left)
+                    end
+                    found[#found + 1] = ("%s %.0f-%.0f"):format(child:GetName() or "?", left - barLeft, left + width - barLeft)
+                end
+            end
+        end
+    end
+    toggleButton:SetWidth(math.max(60, math.min(BUTTON_WIDTH, rightEdge - leftEdge - 8)))
+    toggleButton:ClearAllPoints()
+    toggleButton:SetPoint("CENTER", bar, "LEFT", (leftEdge + rightEdge) / 2 - barLeft, 0)
+    Panel.toggleLayout = ("bar %.0f wide; neighbours %s; chain button centred at %.0f"):format(
+        barWidth, #found > 0 and table.concat(found, ", ") or "none", (leftEdge + rightEdge) / 2 - barLeft)
+end
+
+-- Measuring someone else's frames must never break the quest log: failures keep the old spot.
+local function relayoutToggleButton()
+    C_Timer.After(0, function()
+        pcall(layoutToggleButton)
+    end)
+end
+
 ---Shows questId in the panel, loading its chain unless it is already shown. `force` reloads.
 function Panel.ShowQuest(questId, force)
     shownQuestId = questId
+    relayoutToggleButton()
     local details = detailsFrame()
     if not questId or not details or not settings().panelShown then
         if frame then frame:Hide() end
@@ -342,9 +458,9 @@ function Panel.ShowQuest(questId, force)
     local token = requestToken
     releaseAll()
     renderedQuestId, pendingQuestId = nil, questId
-    title:SetText(Format.QuestTitle(questId))
+    title:SetText(Format.QuestTitle(questId) .. Format.QuestId(questId))
     subtitle:SetText(L["Loading..."])
-    setFooter(nil)
+    content:SetHeight(1)
     ns.Estimate(questId, function(chain, rewards, failed)
         if token == requestToken then
             render(questId, chain, rewards, failed)
@@ -367,7 +483,7 @@ end
 
 local function createToggleButton(details)
     toggleButton = CreateFrame("Button", "QuestimateToggleButton", details, "UIPanelButtonTemplate")
-    toggleButton:SetSize(96, 22)
+    toggleButton:SetSize(BUTTON_WIDTH, 22)
     toggleButton:SetText(L["Chain"])
     local bar = details.BackFrame
     if bar then

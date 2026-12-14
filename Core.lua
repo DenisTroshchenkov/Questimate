@@ -75,13 +75,14 @@ end
 
 ---Loads the quests or items in `ids` that the client has not cached, then calls onDone(failed)
 ---once all have answered or after `timeout` seconds. `failed` is the set of IDs the server refused.
+---`force` asks the server again even for cached IDs.
 ---@param kind "quest"|"item"
-function ns.Load(kind, ids, onDone, timeout)
+function ns.Load(kind, ids, onDone, timeout, force)
     local loader = loaders[kind]
     local pending, count, failed, finished = {}, 0, {}, false
 
     for _, id in ipairs(ids) do
-        if not pending[id] and not loader.isCached(id) then
+        if not pending[id] and (force or not loader.isCached(id)) then
             pending[id] = true
             count = count + 1
         end

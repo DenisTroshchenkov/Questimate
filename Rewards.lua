@@ -39,22 +39,39 @@ local function sellPrice(itemId)
     return (select(11, GetItemInfo(itemId)))
 end
 
-local function readItems(questId, count, getInfo)
+-- An item the client has not loaded yet comes back without a name, sometimes without an ID too.
+-- It is kept, so the count stays right, and marks the rewards incomplete so they are read again.
+local function readItems(r, count, getInfo)
     local items = {}
     for i = 1, count or 0 do
-        local name, texture, amount, quality, _, itemId = getInfo(i, questId)
-        if itemId or name then
-            items[#items + 1] = {
-                itemId = itemId,
-                name = name,
-                texture = texture,
-                count = amount or 1,
-                quality = quality,
-                sellPrice = sellPrice(itemId),
-            }
+        local name, texture, amount, quality, _, itemId = getInfo(i, r.questId)
+        if not (name and itemId) then
+            r.incomplete = true
         end
+        items[#items + 1] = {
+            itemId = itemId,
+            name = name,
+            texture = texture,
+            count = (amount and amount > 0) and amount or 1,
+            quality = quality,
+            sellPrice = sellPrice(itemId),
+        }
     end
     return items
+end
+
+-- Gains first, largest first; then losses, largest first.
+local function sortRep(list)
+    table.sort(list, function(a, b)
+        if (a.value > 0) ~= (b.value > 0) then
+            return a.value > 0
+        end
+        if math.abs(a.value) ~= math.abs(b.value) then
+            return math.abs(a.value) > math.abs(b.value)
+        end
+        return a.name < b.name
+    end)
+    return list
 end
 
 local function factionName(factionId)
@@ -76,7 +93,8 @@ end
 ---@field money number Copper.
 ---@field items table[] Always received.
 ---@field choices table[] One of these is received.
----@field rep { factionId: number, name: string, value: number }[]
+---@field rep { factionId: number, name: string, value: number }[] Gains first, largest first.
+---@field incomplete boolean? Some reward item had not loaded yet.
 ---@field vendorValue number Copper for selling every fixed item and the best-selling choice.
 
 ---Rewards of one quest, in or out of the quest log. Load the quest first (ns.Load "quest"):
@@ -95,13 +113,14 @@ function Rewards.ForQuest(questId)
     end
 
     r.money = GetQuestLogRewardMoney and GetQuestLogRewardMoney(questId) or 0
-    r.items = readItems(questId, GetNumQuestLogRewards(questId), GetQuestLogRewardInfo)
-    r.choices = readItems(questId, GetNumQuestLogChoices(questId), GetQuestLogChoiceInfo)
+    r.items = readItems(r, GetNumQuestLogRewards(questId), GetQuestLogRewardInfo)
+    r.choices = readItems(r, GetNumQuestLogChoices(questId), GetQuestLogChoiceInfo)
 
     r.rep = {}
     for _, pair in ipairs(DB.Quest.reputationReward(questId) or {}) do
         r.rep[#r.rep + 1] = { factionId = pair[1], value = pair[2], name = factionName(pair[1]) }
     end
+    sortRep(r.rep)
 
     local fixed, bestChoice = 0, 0
     for _, item in ipairs(r.items) do
@@ -150,5 +169,6 @@ function Rewards.Sum(list)
             sum.value = sum.value + rep.value
         end
     end
+    sortRep(total.rep)
     return total
 end

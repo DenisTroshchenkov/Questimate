@@ -19,7 +19,7 @@ local function itemList(items, separator)
     local texts = {}
     for i, item in ipairs(items) do
         local link = item.itemId and select(2, Rewards.GetItemInfo(item.itemId))
-        local text = link or item.name or ("item " .. tostring(item.itemId))
+        local text = link or item.name or (item.itemId and ("item " .. item.itemId)) or L["item not loaded"]
         if item.count > 1 then
             text = text .. " x" .. item.count
         end
@@ -45,6 +45,7 @@ function Report.Render(chain, rewards, failed)
         if i == chain.current then
             title = "|cffffff00" .. title .. "|r"
         end
+        title = title .. Format.QuestId(step.id)
         local line = ("%s%s %s: %s"):format(INDENT, MARK[step.status], title, Format.Rewards(r))
         if failed[step.id] then
             line = line .. " |cffff6060(" .. L["not in game?"] .. ")|r"
