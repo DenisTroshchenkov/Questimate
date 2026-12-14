@@ -22,7 +22,7 @@ if GetLocale() == "ruRU" then
     L["Also unlocks:"] = "Также открывает:"
     L["not in game?"] = "нет в игре?"
     L["To the end of the chain (quests: %d):"] = "До конца цепочки (заданий: %d):"
-    L["Whole chain:"] = "Вся цепочка:"
+    L["Whole chain (quests: %d):"] = "Вся цепочка (заданий: %d):"
     L["~ means XP estimated from QuestieDB."] = "~ — опыт оценён по QuestieDB."
     L["Chain"] = "Цепочка"
     L["Loading..."] = "Загрузка..."

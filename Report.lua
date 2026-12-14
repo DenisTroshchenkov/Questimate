@@ -65,9 +65,9 @@ function Report.Render(chain, rewards, failed)
     end
 
     if #steps > 1 then
-        local left, leftCount, whole = ns.ChainTotals(chain, rewards)
-        print(INDENT .. L["To the end of the chain (quests: %d):"]:format(leftCount) .. " " .. Format.Rewards(left, true))
-        print(INDENT .. L["Whole chain:"] .. " " .. Format.Rewards(whole, true))
+        for _, block in ipairs(Format.ChainTotals(chain, rewards)) do
+            print(INDENT .. block.label .. " " .. block.text)
+        end
     end
     if anyEstimate then
         print(INDENT .. "|cff808080" .. L["~ means XP estimated from QuestieDB."] .. "|r")

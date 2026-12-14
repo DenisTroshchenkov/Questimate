@@ -24,14 +24,20 @@ local STATUS_ICON = {
     locked = "Interface\\LFGFrame\\UI-LFG-ICON-LOCK",
 }
 
+-- A solid background: the tooltip one lets the map show through.
 local BACKDROP = {
-    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+    bgFile = "Interface\\Buttons\\WHITE8X8",
     edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
     edgeSize = 16,
     insets = { left = 4, right = 4, top = 4, bottom = 4 },
 }
 
-local frame, scroll, content, title, subtitle, footer, separator, toggleButton
+-- Map pins and other addons' overlays on the map sit at high frame levels in the map's strata,
+-- so the panel goes one strata above the map to stay on top of them.
+local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG" }
+
+local frame, scroll, content, title, subtitle, separator, toggleButton
+local footers = {} -- footers[1] sits at the bottom, footers[2] above it
 local renderedQuestId, pendingQuestId, shownQuestId
 local requestToken = 0
 
@@ -197,9 +203,38 @@ local function placeStep(step, r, refused, isCurrent, y)
     return y + STEP_GAP
 end
 
-local function setFooter(text)
-    footer:SetText(text or "")
-    separator:SetShown(text ~= nil)
+---Shows the totals blocks under the steps, the last block at the bottom. Each block gets its own
+---font string: in one string, the coin icons of the second block did not show in game.
+local function setFooter(blocks)
+    blocks = blocks or {}
+    local top
+    for i, region in ipairs(footers) do
+        local block = blocks[#blocks + 1 - i]
+        region:SetText(block and ("|cffffd100%s|r\n%s"):format(block.label, block.text) or "")
+        region:SetShown(block ~= nil)
+        top = block and region or top
+    end
+    separator:ClearAllPoints()
+    if top then
+        separator:SetPoint("BOTTOMLEFT", top, "TOPLEFT", 0, 6)
+        separator:SetPoint("BOTTOMRIGHT", top, "TOPRIGHT", 0, 6)
+    else
+        separator:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PADDING, PADDING)
+        separator:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PADDING, PADDING)
+    end
+    separator:SetShown(top ~= nil)
+end
+
+local function raiseAboveMap()
+    local strata = (WorldMapFrame or QuestMapFrame):GetFrameStrata()
+    for i, name in ipairs(STRATA) do
+        if name == strata and STRATA[i + 1] then
+            if frame:GetFrameStrata() ~= STRATA[i + 1] then
+                frame:SetFrameStrata(STRATA[i + 1])
+            end
+            return
+        end
+    end
 end
 
 local function render(questId, chain, rewards, failed)
@@ -226,14 +261,7 @@ local function render(questId, chain, rewards, failed)
     content:SetHeight(math.max(1, y))
     scroll:SetVerticalScroll(0)
 
-    if #steps > 1 then
-        local left, leftCount, whole = ns.ChainTotals(chain, rewards)
-        setFooter(("|cffffd100%s|r\n%s\n\n|cffffd100%s|r\n%s"):format(
-            L["To the end of the chain (quests: %d):"]:format(leftCount), Format.Rewards(left, true),
-            L["Whole chain:"], Format.Rewards(whole, true)))
-    else
-        setFooter(nil)
-    end
+    setFooter(#steps > 1 and Format.ChainTotals(chain, rewards) or nil)
 end
 
 local function create(details)
@@ -242,10 +270,16 @@ local function create(details)
     frame:SetPoint("TOPRIGHT", QuestMapFrame, "TOPLEFT", -4, 0)
     frame:SetPoint("BOTTOMRIGHT", QuestMapFrame, "BOTTOMLEFT", -4, 0)
     frame:SetBackdrop(BACKDROP)
-    frame:SetBackdropColor(0.05, 0.05, 0.05, 0.92)
+    frame:SetBackdropColor(0.06, 0.06, 0.06, 0.97)
     frame:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
     frame:EnableMouse(true) -- clicks must not fall through to the map
     frame:SetFrameLevel(details:GetFrameLevel() + 20)
+    raiseAboveMap()
+    -- The map can change strata when it is shown again or resized, and that resets the panel's.
+    frame:SetScript("OnShow", raiseAboveMap)
+    frame:SetScript("OnSizeChanged", function()
+        C_Timer.After(0, raiseAboveMap)
+    end)
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", 0, 0)
@@ -261,17 +295,24 @@ local function create(details)
     subtitle:SetPoint("RIGHT", -PADDING, 0)
     subtitle:SetJustifyH("LEFT")
 
-    footer = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    footer:SetPoint("BOTTOMLEFT", PADDING, PADDING)
-    footer:SetPoint("BOTTOMRIGHT", -PADDING, PADDING)
-    footer:SetJustifyH("LEFT")
-    footer:SetJustifyV("BOTTOM")
+    for i = 1, 2 do
+        local region = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        if i == 1 then
+            region:SetPoint("BOTTOMLEFT", PADDING, PADDING)
+            region:SetPoint("BOTTOMRIGHT", -PADDING, PADDING)
+        else
+            region:SetPoint("BOTTOMLEFT", footers[1], "TOPLEFT", 0, 8)
+            region:SetPoint("BOTTOMRIGHT", footers[1], "TOPRIGHT", 0, 8)
+        end
+        region:SetJustifyH("LEFT")
+        region:SetJustifyV("BOTTOM")
+        footers[i] = region
+    end
 
     separator = frame:CreateTexture(nil, "ARTWORK")
     separator:SetColorTexture(1, 1, 1, 0.15)
     separator:SetHeight(1)
-    separator:SetPoint("BOTTOMLEFT", footer, "TOPLEFT", 0, 6)
-    separator:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", 0, 6)
+    setFooter(nil)
 
     scroll = ns.CreateScrollFrame(frame)
     scroll:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", 0, -10)
@@ -292,6 +333,7 @@ function Panel.ShowQuest(questId, force)
     end
     if not frame then create(details) end
     frame:Show()
+    raiseAboveMap()
     if not force and (questId == renderedQuestId or questId == pendingQuestId) then
         return
     end
@@ -365,6 +407,7 @@ local function tryHook()
 end
 
 Panel.TryHook = tryHook
+Panel.GetFrame = function() return frame end
 Panel.IsHooked = function() return hooked end
 
 ns.On("PLAYER_LOGIN", tryHook)

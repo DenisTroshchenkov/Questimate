@@ -56,6 +56,11 @@ function ns.Diag()
     add(("QuestMapFrame %s %s, DetailsFrame %s %s, ShowQuestDetails %s, panel hooked %s, shown %s"):format(
         has(QuestMapFrame), size(QuestMapFrame), has(details), size(details), has(QuestMapFrame_ShowQuestDetails),
         tostring(Panel.IsHooked()), tostring(Panel.IsShown())))
+    local function layer(f)
+        return f and ("%s/%d"):format(f:GetFrameStrata(), f:GetFrameLevel()) or "-"
+    end
+    add(("strata: WorldMapFrame %s, DetailsFrame %s, panel %s"):format(
+        layer(WorldMapFrame), layer(details), layer(Panel.GetFrame())))
     if details then
         add("DetailsFrame: " .. childFrames(details))
         if details.BackFrame then

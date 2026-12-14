@@ -63,3 +63,21 @@ function Format.Rewards(r, isTotal, separator)
     end
     return table.concat(parts, separator or ", ")
 end
+
+---The chain's totals as blocks of {label, text}: what is left to the end, shown only when part of
+---the chain is done, then the whole chain.
+function Format.ChainTotals(chain, rewards)
+    local left, leftCount, whole = ns.ChainTotals(chain, rewards)
+    local blocks = {}
+    if leftCount > 0 and leftCount < #chain.steps then
+        blocks[1] = {
+            label = L["To the end of the chain (quests: %d):"]:format(leftCount),
+            text = Format.Rewards(left, true),
+        }
+    end
+    blocks[#blocks + 1] = {
+        label = L["Whole chain (quests: %d):"]:format(#chain.steps),
+        text = Format.Rewards(whole, true),
+    }
+    return blocks
+end
