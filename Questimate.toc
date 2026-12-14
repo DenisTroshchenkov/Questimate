@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: Questimate
+## Notes: Quest chains and what they are worth: XP, gold, items and reputation for every step.
+## Notes-ruRU: Цепочки заданий и их ценность: опыт, золото, предметы и репутация по каждому шагу.
+## Version: 0.1.0
+## Category: Quests
+## Category-ruRU: Задания
+## Dependencies: QuestieDB
+## X-License: GPL-3.0-or-later
+## X-Website: https://github.com/DenisTroshchenkov/Questimate
+
+Locales.lua
+Core.lua
+Player.lua
+Chain.lua
+Rewards.lua
+Report.lua
+Diag.lua
+Commands.lua
