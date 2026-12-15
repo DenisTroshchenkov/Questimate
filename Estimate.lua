@@ -78,3 +78,88 @@ function ns.ChainTotals(chain, rewards)
     end
     return Rewards.Sum(left), #left, Rewards.Sum(rewards)
 end
+
+-- Late answers -----------------------------------------------------------------------------------
+-- The server can answer after ns.Estimate stopped waiting; the rewards it read then lack items.
+-- A watch reads the rewards again when quest or item data arrives, for a while.
+
+local WATCH_SECONDS, DEBOUNCE = 15, 0.3
+local CHECK_AT = { 2, 5, 10 } -- seconds; also re-read without an event, in case none comes
+
+local watches = {}
+
+local function signature(r)
+    local named = 0
+    for _, list in ipairs({ r.items, r.choices }) do
+        for _, item in ipairs(list) do
+            if item.name then named = named + 1 end
+        end
+    end
+    return table.concat({ r.xp or 0, r.money, #r.items, #r.choices, named, r.vendorValue }, ":")
+end
+
+---True when some step's rewards may still be on their way: an item without a name or an ID, or
+---a quest with no money and no items.
+function ns.MayBeIncomplete(rewards)
+    for _, r in ipairs(rewards) do
+        if r.incomplete or isBare(r) then
+            return true
+        end
+    end
+    return false
+end
+
+---Reads the chain's rewards again whenever quest or item data arrives, for WATCH_SECONDS, and
+---calls onChange(rewards) when they differ from what was shown. Returns a function that stops it.
+function ns.WatchLateRewards(chain, rewards, onChange)
+    local shown = {}
+    for i, r in ipairs(rewards) do
+        shown[i] = signature(r)
+    end
+    local watch = { scheduled = false }
+
+    local function stop()
+        watches[watch] = nil
+    end
+
+    local function recheck()
+        watch.scheduled = false
+        if not watches[watch] then return end
+        local fresh, changed, itemIds = {}, false, {}
+        for i, step in ipairs(chain.steps) do
+            fresh[i] = Rewards.ForQuest(step.id)
+            Rewards.ItemIds(fresh[i], itemIds)
+            local sig = signature(fresh[i])
+            if sig ~= shown[i] then
+                shown[i], changed = sig, true
+            end
+        end
+        if changed then
+            onChange(fresh)
+            -- New items still need names and prices; their arrival triggers another pass.
+            ns.Load("item", itemIds, function() watch.schedule(0) end, 1.5)
+        end
+    end
+
+    function watch.schedule(delay)
+        if watches[watch] and not watch.scheduled then
+            watch.scheduled = true
+            C_Timer.After(delay or DEBOUNCE, recheck)
+        end
+    end
+
+    watches[watch] = true
+    for _, seconds in ipairs(CHECK_AT) do
+        C_Timer.After(seconds, function() watch.schedule(0) end)
+    end
+    C_Timer.After(WATCH_SECONDS, stop)
+    return stop
+end
+
+for _, event in ipairs({ "QUEST_DATA_LOAD_RESULT", "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED" }) do
+    ns.On(event, function()
+        for watch in pairs(watches) do
+            watch.schedule()
+        end
+    end)
+end

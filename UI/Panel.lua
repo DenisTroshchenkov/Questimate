@@ -45,6 +45,10 @@ local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", 
 local frame, scroll, content, title, subtitle, toggleButton
 local renderedQuestId, pendingQuestId, shownQuestId
 local requestToken = 0
+-- The shown rewards may still lack items the server had not sent yet; then a watch redraws them
+-- when they come, and choosing the same quest again reads them again.
+local renderedSuspect, renderedAt = false, 0
+local stopWatch = function() end
 
 local function settings()
     QuestimateDB = QuestimateDB or {}
@@ -322,10 +326,13 @@ local function raiseAboveMap()
     end
 end
 
----Totals first, the decision is made on them; then every step of the chain.
-local function render(questId, chain, rewards, failed)
+---Totals first, the decision is made on them; then every step of the chain. `isUpdate` redraws
+---with late rewards and keeps the scroll position.
+local function render(questId, chain, rewards, failed, isUpdate)
+    local offset = isUpdate and scroll:GetVerticalScroll() or 0
     releaseAll()
     renderedQuestId, pendingQuestId = questId, nil
+    renderedSuspect, renderedAt = false, GetTime()
     if not chain then
         subtitle:SetText(L["Quest %d is not in QuestieDB."]:format(questId))
         content:SetHeight(1)
@@ -352,7 +359,16 @@ local function render(questId, chain, rewards, failed)
         y = placeStep(step, rewards[i], failed[step.id], i == chain.current, y)
     end
     content:SetHeight(math.max(1, y))
-    scroll:SetVerticalScroll(0)
+    scroll:SetVerticalScroll(offset)
+
+    renderedSuspect = ns.MayBeIncomplete(rewards)
+    if renderedSuspect and not isUpdate then
+        stopWatch = ns.WatchLateRewards(chain, rewards, function(fresh)
+            if renderedQuestId == questId then
+                render(questId, chain, fresh, failed, true)
+            end
+        end)
+    end
 end
 
 local function create(details)
@@ -450,10 +466,16 @@ function Panel.ShowQuest(questId, force)
     if not frame then create(details) end
     frame:Show()
     raiseAboveMap()
-    if not force and (questId == renderedQuestId or questId == pendingQuestId) then
+    if not force and questId == pendingQuestId then
+        return
+    end
+    -- Rewards that may be incomplete are read again when the quest is chosen again, though not
+    -- right after they were drawn: both hooks fire for one click.
+    if not force and questId == renderedQuestId and (not renderedSuspect or GetTime() - renderedAt < 1) then
         return
     end
 
+    stopWatch()
     requestToken = requestToken + 1
     local token = requestToken
     releaseAll()
